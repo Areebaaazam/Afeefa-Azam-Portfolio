@@ -257,10 +257,10 @@ const flame=stage(q('#flame'),({ctx,w,h,t})=>{
 // This is a stylised exhibition model, not the project's CAD or experimental data.
 function bladeForm(u,v){
  const angle=v*TAU, twist=u*.72;
- const crown=Math.sqrt(Math.max(0,1-Math.pow(clamp((u-.83)/.17),2)));
+ const crown=Math.sqrt(Math.max(0,1-Math.pow(clamp((u-.92)/.08),1.45)));
  const breadth=(.32+.25*Math.sin(Math.PI*Math.pow(u,.7))-.05*u)*crown;
  const depth=(.17-.064*u)*crown;
- const x=breadth*Math.cos(angle),z=depth*Math.sin(angle);
+ const x=breadth*Math.cos(angle),edge=Math.sin(angle),z=depth*edge*(.46+.54*edge*edge);
  return [x*Math.cos(twist)-z*Math.sin(twist)+u*u*.39,u*2.9-1.35,x*Math.sin(twist)+z*Math.cos(twist)];
 }
 function bladeCollar(u,v){
@@ -278,7 +278,8 @@ function bladeSkin(m,n,form,material){
  });
  return shape;
 }
-const bladeSolid=[bladeSkin(36,28,bladeForm,0),bladeSkin(8,28,bladeCollar,1)];
+const bladeSolid=[bladeSkin(60,48,bladeForm,0),bladeSkin(10,40,bladeCollar,1)];
+const bladeFallback=[bladeSkin(34,28,bladeForm,0),bladeSkin(6,28,bladeCollar,1)];
 const bladeWire=[surface(24,16,bladeForm,0),surface(5,16,bladeCollar,1)];
 const bladeLamp=norm([-.62,-.39,.68]),bladeFill=norm([.78,.14,.61]);
 const bladeStops=[[27,41,81],[77,109,174],[167,199,240],[239,249,255]];
@@ -290,7 +291,7 @@ function bladeFinish(n,m){
 }
 function paintBlade(ctx,project){
  const polys=[];
- for(const shape of bladeSolid){
+ for(const shape of bladeFallback){
    const points=shape.points.map(project), normals=shape.normals.map(n=>{
      const p=project(n);return [p[3],p[4],p[2]];
    });
@@ -317,11 +318,93 @@ function paintBlade(ctx,project){
    ctx.fill();ctx.stroke();
  }
 }
+// Use interpolated surface normals for the illustration's solid view rather
+// than shading individual Canvas polygons. The wireframe stays on Canvas 2D.
+let bladeGPU;
+function makeBladeFinish(){
+ const canvas=document.createElement('canvas');
+ const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,premultipliedAlpha:true});
+ if(!gl)return null;
+ const makeShader=(kind,body)=>{
+   const shader=gl.createShader(kind);gl.shaderSource(shader,body);gl.compileShader(shader);
+   if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw new Error('Blade illustration shader');
+   return shader;
+ };
+ const program=gl.createProgram();
+ const vert=makeShader(gl.VERTEX_SHADER,`
+ attribute vec3 point;
+ attribute vec3 normal;
+ attribute float collar;
+ uniform vec3 angles;
+ uniform vec2 magnify;
+ varying vec3 facing;
+ varying float base;
+ vec3 turn(vec3 p){
+   vec3 c=cos(angles),s=sin(angles);
+   float x=c.y*p.x+s.y*p.z,z=-s.y*p.x+c.y*p.z;
+   float y=c.x*p.y-s.x*z;
+   return vec3(c.z*x-s.z*y,s.z*x+c.z*y,s.x*p.y+c.x*z);
+ }
+ void main(){
+   vec3 p=turn(point);
+   facing=turn(normal);
+   base=collar;
+   gl_Position=vec4(p.x*magnify.x,-p.y*magnify.y,-p.z*.20,1.0-p.z*.20);
+ }`);
+ const frag=makeShader(gl.FRAGMENT_SHADER,`
+ precision mediump float;
+ varying vec3 facing;
+ varying float base;
+ void main(){
+   vec3 n=normalize(facing);
+   if(!gl_FrontFacing)n=-n;
+   vec3 key=normalize(vec3(-.66,-.43,.64));
+   vec3 bounce=normalize(vec3(.73,.26,.64));
+   float light=max(dot(n,key),0.0);
+   float wash=max(dot(n,bounce),0.0);
+   float sheen=pow(max(dot(n,normalize(key+vec3(0.0,0.0,1.0))),0.0),20.0);
+   float rim=pow(1.0-abs(n.z),2.8);
+   vec3 metal=mix(vec3(.17,.25,.44),vec3(.64,.76,.94),.52*light+.26*wash);
+   metal+=vec3(.33,.33,.32)*sheen+vec3(.12,.18,.25)*rim+vec3(.045,.06,.085);
+   metal*=mix(1.0,.79,base);
+   gl_FragColor=vec4(metal,1.0);
+ }`);
+ gl.attachShader(program,vert);gl.attachShader(program,frag);gl.linkProgram(program);
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error('Blade illustration program');
+ gl.deleteShader(vert);gl.deleteShader(frag);
+ gl.useProgram(program);
+ const values=[],indices=[];
+ for(const geom of bladeSolid){
+   const offset=values.length/7,material=geom.faces[0][4];
+   for(let j=0;j<geom.points.length;j++)values.push(...geom.points[j],...geom.normals[j],material);
+   for(const [a,b,c,d] of geom.faces)indices.push(offset+a,offset+b,offset+d,offset+b,offset+c,offset+d);
+ }
+ const vertices=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vertices);
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(values),gl.STATIC_DRAW);
+ const index=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);
+ gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+ for(const [name,size,offset] of [['point',3,0],['normal',3,12],['collar',1,24]]){
+   const location=gl.getAttribLocation(program,name);
+   gl.enableVertexAttribArray(location);gl.vertexAttribPointer(location,size,gl.FLOAT,false,28,offset);
+ }
+ const magnitude=gl.getUniformLocation(program,'magnify'),angles=gl.getUniformLocation(program,'angles');
+ gl.enable(gl.DEPTH_TEST);gl.clearColor(0,0,0,0);
+ return (ctx,w,h,scale,tilt,spin,roll)=>{
+   if(gl.isContextLost())return false;
+   const d=Math.min(devicePixelRatio||1,1.6),cw=Math.max(1,Math.round(w*d)),ch=Math.max(1,Math.round(h*d));
+   if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
+   gl.viewport(0,0,cw,ch);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+   gl.uniform2f(magnitude,2*scale/w,2*scale/h);gl.uniform3f(angles,tilt,spin,roll);
+   gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
+   ctx.drawImage(canvas,0,0,w,h);
+   return true;
+ };
+}
 const blade=stage(q('#blade'),({ctx,w,h,t})=>{
  ctx.clearRect(0,0,w,h);
  const cx=w*.5,cy=h*.5,sc=Math.min(w*.23,h*.22);
  // The blade uses one continuous motion clock and keeps the same pose when paused.
- const phase=t*.61,project=camera(.21+.035*Math.sin(phase*.5),phase,-.63,cx,cy,sc);
+ const phase=t*.61,tilt=.21+.035*Math.sin(phase*.5),roll=-.63,project=camera(tilt,phase,roll,cx,cy,sc);
  ctx.lineWidth=.75;
  for(let j=0;j<9;j++){
    const a=j*TAU/9+t*.12,p=project([Math.cos(a)*1.63,Math.sin(a)*1.61,-.65]);
@@ -332,7 +415,10 @@ const blade=stage(q('#blade'),({ctx,w,h,t})=>{
    ctx.beginPath();ctx.arc(p[0],p[1],1.6,0,TAU);ctx.fill();
  }
  if(wire)mesh(ctx,bladeWire,project,()=>'',true);
- else paintBlade(ctx,project);
+ else {
+   if(bladeGPU===undefined){try{bladeGPU=makeBladeFinish();}catch{bladeGPU=null;}}
+   if(!bladeGPU||!bladeGPU(ctx,w,h,sc,tilt,phase,roll))paintBlade(ctx,project);
+ }
 });
 const stages=[optic,flame,blade];let last=performance.now(), secondary=0;
 function tick(now){
