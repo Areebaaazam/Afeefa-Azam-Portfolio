@@ -254,7 +254,69 @@ const flame=stage(q('#flame'),({ctx,w,h,t})=>{
  for(let i=0;i<15;i++){const y=h*(.22+.037*i);ctx.fillStyle=i%3===0?'#ffe7d0a0':'#ffe7d04a';ctx.fillRect(w*.88,y,i%3===0?10:5,1)}
  ctx.fillStyle='#f4ddee94';ctx.font='12px monospace';ctx.fillText('HOT',w*.84,h*.18);ctx.fillText('COOL',w*.84,h*.8);
 });
-const blades=[surface(29,16,(u,v)=>{const l=u*2.9-1.35,ang=v*TAU,twist=u*.83,chord=.25+.34*Math.sin((u*.86+.1)*Math.PI),a=chord*Math.cos(ang),b=.12*Math.sin(ang)*(.85-.45*u);return [a*Math.cos(twist)-b*Math.sin(twist)+u*u*.43,l,a*Math.sin(twist)+b*Math.cos(twist)]},0),surface(4,16,(u,v)=>{const a=v*TAU;return [.28*Math.cos(a),-1.63+.31*u,.25*Math.sin(a)]},1)];
+// This is a stylised exhibition model, not the project's CAD or experimental data.
+function bladeForm(u,v){
+ const angle=v*TAU, twist=u*.72;
+ const crown=Math.sqrt(Math.max(0,1-Math.pow(clamp((u-.83)/.17),2)));
+ const breadth=(.32+.25*Math.sin(Math.PI*Math.pow(u,.7))-.05*u)*crown;
+ const depth=(.17-.064*u)*crown;
+ const x=breadth*Math.cos(angle),z=depth*Math.sin(angle);
+ return [x*Math.cos(twist)-z*Math.sin(twist)+u*u*.39,u*2.9-1.35,x*Math.sin(twist)+z*Math.cos(twist)];
+}
+function bladeCollar(u,v){
+ const a=v*TAU, r=.265+.075*Math.pow(Math.sin(u*Math.PI),2);
+ return [r*Math.cos(a),-1.64+.32*u,r*.9*Math.sin(a)];
+}
+function bladeSkin(m,n,form,material){
+ const shape=surface(m,n,form,material), h=.001;
+ shape.normals=shape.points.map((_,i)=>{
+   const u=Math.floor(i/(n+1))/m,v=(i%(n+1))/n;
+   if(form===bladeForm&&u===1)return norm([.29,1,0]);
+   const tangent=sub(form(clamp(u+h),v),form(clamp(u-h),v));
+   const wrap=sub(form(u,v+h),form(u,v-h));
+   return norm(cross(tangent,wrap));
+ });
+ return shape;
+}
+const bladeSolid=[bladeSkin(36,28,bladeForm,0),bladeSkin(8,28,bladeCollar,1)];
+const bladeWire=[surface(24,16,bladeForm,0),surface(5,16,bladeCollar,1)];
+const bladeLamp=norm([-.62,-.39,.68]),bladeFill=norm([.78,.14,.61]);
+const bladeStops=[[27,41,81],[77,109,174],[167,199,240],[239,249,255]];
+function bladeFinish(n,m){
+ const lambert=Math.max(0,dot(n,bladeLamp)),fill=Math.max(0,dot(n,bladeFill));
+ const glide=.26*Math.pow(lambert,7),edge=.13*Math.pow(1-Math.abs(n[2]),2.4);
+ const k=clamp((.12+.46*lambert+.14*fill+glide+edge)*3,0,2.999),i=Math.floor(k);
+ return mix(bladeStops[i],bladeStops[i+1],k-i).map(c=>Math.round(c*(m ? .84 : 1)));
+}
+function paintBlade(ctx,project){
+ const polys=[];
+ for(const shape of bladeSolid){
+   const points=shape.points.map(project), normals=shape.normals.map(n=>{
+     const p=project(n);return [p[3],p[4],p[2]];
+   });
+   const colors=normals.map(n=>bladeFinish(n,shape.faces[0][4]));
+   for(const f of shape.faces){
+     const a=points[f[0]],b=points[f[1]],c=points[f[2]],d=points[f[3]];
+     if((b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0])>=0)continue;
+     polys.push({a,b,c,d,z:(a[2]+b[2]+c[2]+d[2])*.25,left:colors[f[0]],right:colors[f[1]],topLeft:colors[f[3]],topRight:colors[f[2]]});
+   }
+ }
+ polys.sort((a,b)=>a.z-b.z);
+ const rgb=a=>'rgb('+a.map(Math.round).join(' ')+')';
+ ctx.lineWidth=.55;ctx.lineJoin='round';
+ for(const {a,b,c,d,left,right,topLeft,topRight} of polys){
+   const x0=(a[0]+d[0])*.5,y0=(a[1]+d[1])*.5,x1=(b[0]+c[0])*.5,y1=(b[1]+c[1])*.5;
+   const lo=rgb(mix(left,topLeft,.5)),hi=rgb(mix(right,topRight,.5));
+   let paint=lo;
+   if(lo!==hi&&Math.hypot(x1-x0,y1-y0)>.4){
+     paint=ctx.createLinearGradient(x0,y0,x1,y1);
+     paint.addColorStop(0,lo);paint.addColorStop(1,hi);
+   }
+   ctx.fillStyle=paint;ctx.strokeStyle=paint;
+   ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.closePath();
+   ctx.fill();ctx.stroke();
+ }
+}
 const blade=stage(q('#blade'),({ctx,w,h,t})=>{
  ctx.clearRect(0,0,w,h);
  const cx=w*.5,cy=h*.5,sc=Math.min(w*.23,h*.22);
@@ -269,7 +331,8 @@ const blade=stage(q('#blade'),({ctx,w,h,t})=>{
    ctx.fillStyle='rgba(186,211,255,'+lerp(.44,.79,strength)+')';
    ctx.beginPath();ctx.arc(p[0],p[1],1.6,0,TAU);ctx.fill();
  }
- mesh(ctx,blades,project,(f,l,gl,rim)=>css(mix([119,151,229],[215,238,255],gl*.47+rim*.24),.50+l*.60),wire);
+ if(wire)mesh(ctx,bladeWire,project,()=>'',true);
+ else paintBlade(ctx,project);
 });
 const stages=[optic,flame,blade];let last=performance.now(), secondary=0;
 function tick(now){
