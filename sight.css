@@ -72,9 +72,8 @@ body.still :is(.field-data,.thermal .chapter-head,.geometry .chapter-head){trans
  .manifest.in-frame .manifest-end{animation:chapter-breathe 8s ease-in-out infinite;animation-play-state:paused}
  .field.in-frame .plate img{animation:field-breathe 9s ease-in-out infinite;animation-play-state:paused}
  .thermal.in-frame .thermal-stage canvas{animation:chapter-breathe 7s ease-in-out infinite;animation-play-state:paused}
- .geometry.in-frame .geo-stage canvas{animation:chapter-breathe-down 8s ease-in-out infinite;animation-play-state:paused}
  body:not(.still):not(.tab-hidden) .in-window::before,
- body:not(.still):not(.tab-hidden) .in-window :is(.manifest-end,.plate img,.thermal-stage canvas,.geo-stage canvas){animation-play-state:running}
+ body:not(.still):not(.tab-hidden) .in-window :is(.manifest-end,.plate img,.thermal-stage canvas){animation-play-state:running}
  body.still :is(.hero,.manifest,.field,.thermal,.geometry,.record){transition:none}
 }
 .brand svg{width:1.65rem;stroke-linejoin:round}
