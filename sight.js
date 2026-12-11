@@ -256,15 +256,26 @@ const flame=stage(q('#flame'),({ctx,w,h,t})=>{
 });
 const blades=[surface(29,16,(u,v)=>{const l=u*2.9-1.35,ang=v*TAU,twist=u*.83,chord=.25+.34*Math.sin((u*.86+.1)*Math.PI),a=chord*Math.cos(ang),b=.12*Math.sin(ang)*(.85-.45*u);return [a*Math.cos(twist)-b*Math.sin(twist)+u*u*.43,l,a*Math.sin(twist)+b*Math.cos(twist)]},0),surface(4,16,(u,v)=>{const a=v*TAU;return [.28*Math.cos(a),-1.63+.31*u,.25*Math.sin(a)]},1)];
 const blade=stage(q('#blade'),({ctx,w,h,t})=>{
- ctx.clearRect(0,0,w,h);const cx=w*.5,cy=h*.5,sc=Math.min(w*.23,h*.22),project=camera(.21,t*1.04,-.63,cx,cy,sc);
- for(let j=0;j<9;j++){const a=j*TAU/9+t*.21;const p=project([Math.cos(a)*1.63,Math.sin(a)*1.61,-.65]);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(cx,cy);ctx.strokeStyle='#a7bbfe3e';ctx.lineWidth=.8;ctx.stroke();ctx.fillStyle='#a7bbfea8';ctx.fillRect(p[0]-1.5,p[1]-1.5,3,3)}
- mesh(ctx,blades,project,(f,l,gl,rim)=>css(mix([117,148,229],[220,242,255],gl*.65+rim*.26),.35+l*.8),wire);
+ ctx.clearRect(0,0,w,h);
+ const cx=w*.5,cy=h*.5,sc=Math.min(w*.23,h*.22);
+ // The blade uses one continuous motion clock and keeps the same pose when paused.
+ const phase=t*.61,project=camera(.21+.035*Math.sin(phase*.5),phase,-.63,cx,cy,sc);
+ ctx.lineWidth=.75;
+ for(let j=0;j<9;j++){
+   const a=j*TAU/9+t*.12,p=project([Math.cos(a)*1.63,Math.sin(a)*1.61,-.65]);
+   const strength=.5+.5*Math.cos(a-phase);
+   ctx.strokeStyle='rgba(167,187,254,'+lerp(.12,.29,strength)+')';
+   ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(cx,cy);ctx.stroke();
+   ctx.fillStyle='rgba(186,211,255,'+lerp(.44,.79,strength)+')';
+   ctx.beginPath();ctx.arc(p[0],p[1],1.6,0,TAU);ctx.fill();
+ }
+ mesh(ctx,blades,project,(f,l,gl,rim)=>css(mix([119,151,229],[215,238,255],gl*.47+rim*.24),.50+l*.60),wire);
 });
 const stages=[optic,flame,blade];let last=performance.now(), secondary=0;
 function tick(now){
  requestAnimationFrame(tick);const second=now-secondary>28;if(second)secondary=now;
  const dt=clamp((now-last)/1000,0,.065);last=now;
- stages.forEach(s=>{if(!s.w||!s.h||!s.visible||(!s.dirty&&(still||document.hidden)))return;s.dt=still?0:dt;if(!still&&!document.hidden)s.t+=dt;if(s!==optic&&!second&&!s.dirty)return;s.draw(s);s.dirty=false});
+ stages.forEach(s=>{if(!s.w||!s.h||!s.visible||(!s.dirty&&(still||document.hidden)))return;s.dt=still?0:dt;if(!still&&!document.hidden)s.t+=dt;if(s===flame&&!second&&!s.dirty)return;s.draw(s);s.dirty=false});
 }
 requestAnimationFrame(tick);
 const ripeNotes=['Green fruit can blend into green leaves. Before a model can classify ripeness, it has to spot the fruit at all.','A partly turned fruit can show different colors from opposite sides. What the camera sees depends on which side faces it.','A red fruit can still be missed if a leaf hides it. A visible count measures the frame, not the whole plant.'];
